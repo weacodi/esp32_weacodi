@@ -37,7 +37,7 @@ constexpr char forecastUrl[] =
     "https://weacodi.com/api/v1/forecast?latitude=48.1374&longitude=11.5755"
     "&current=temperature_2m&hourly=temperature_2m,relative_humidity_2m,cloudcover,precipitation,rain,showers,"
     "snowfall,wind_speed_10m,shortwave_radiation"
-    "&daily=sunrise,sunset&past_days=2&forecast_days=3&timezone=Europe%2FBerlin";
+    "&daily=sunrise,sunset&past_days=2&forecast_days=7&timezone=Europe%2FBerlin";
 
 TFT_eSPI tft;
 SPIClass touchSpi(VSPI);

@@ -3,6 +3,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Creative Commons: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18916318.svg)](https://doi.org/10.5281/zenodo.18916318)
+[![Weacodi V2 DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24876446.svg)](https://doi.org/10.5281/zenodo.24876446)
 
 This firmware brings the **Weather Comfort Diagram™** to an ESP32 touch display. See the diagram in action on **[weacodi.com](https://weacodi.com/)**.
 

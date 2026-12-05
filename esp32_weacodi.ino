@@ -24,6 +24,12 @@
 #define WIFI_PASSWORD ""
 #endif
 
+int diagramVersion = 1;
+bool selectionVisible = false;
+bool backgroundSelectionVisible = false;
+bool v2WhiteBackground = false;
+bool diagramSelected = false;
+
 constexpr int hoursPerDay = 24;
 constexpr int maxDays = 3;
 constexpr int forecastHours = hoursPerDay * maxDays;
@@ -32,6 +38,8 @@ constexpr int top = 43;
 constexpr int bottom = 204;
 constexpr int roadStrokeHeight = 3;
 constexpr char cityName[] = "Munich";
+constexpr float latitude = 48.1374f;
+constexpr float longitude = 11.5755f;
 constexpr char timezone[] = "CET-1CEST,M3.5.0,M10.5.0/3";
 constexpr char forecastUrl[] =
     "https://weacodi.com/api/v1/forecast?latitude=48.1374&longitude=11.5755"
@@ -55,7 +63,7 @@ const char* forecastError = nullptr;
 const char* waitingFor = nullptr;
 unsigned long waitingSince = 0;
 constexpr unsigned long connectionGraceMs = 15000;
-constexpr unsigned long connectedScreenMs = 2000;
+constexpr unsigned long connectedScreenMs = 3000;
 constexpr char wifiConnecting[] = "Connecting to WiFi...";
 constexpr char wifiConnectedLabel[] = "Connecting to WiFi - connected";
 constexpr char serverUnavailable[] = "Weacodi® API unavailable";
@@ -212,10 +220,55 @@ uint16_t rainFillColor(float depth) {
   return tft.color565(0, 123 + 98 * depth, 200 + 55 * depth);
 }
 
+// Six-color V2 palette, converted to the display's RGB565 format.
+uint16_t v2Blue() { return tft.color565(7, 81, 147); }
+uint16_t v2Green() { return tft.color565(31, 103, 65); }
+uint16_t v2Red() { return tft.color565(173, 21, 23); }
+uint16_t v2Yellow() { return tft.color565(211, 162, 4); }
+
+void drawV2Column(int x, int w, const WeatherHour& hour) {
+  const bool mono = diagramVersion == 3;
+  const uint16_t background = v2WhiteBackground ? TFT_WHITE : TFT_BLACK;
+  const uint16_t foreground = v2WhiteBackground ? TFT_BLACK : TFT_WHITE;
+  const int cloudY = graphY(hour.cloud);
+  const int rainY = min(graphY(hour.rain * 10), bottom - 1);
+  const int snowY = min(graphY(hour.snow * 10), bottom - 1);
+  tft.fillRect(x, top, w, bottom - top + 1, background);
+  if (hour.cloud > 0) {
+    for (int y = cloudY; y <= bottom; ++y) {
+      const int phase = y % 4;
+      if (phase != 0 && phase != 2) continue;
+      for (int px = x + (phase - x % 4 + 4) % 4; px < x + w; px += 4) {
+        tft.drawPixel(px, y, foreground);
+      }
+    }
+  }
+  if (hour.rain > 0) tft.fillRect(x, rainY, w, bottom - rainY + 1, mono ? TFT_BLACK : v2Blue());
+  if (hour.snow > 0) {
+    tft.fillRect(x, snowY, w, bottom - snowY + 1, TFT_WHITE);
+    tft.drawFastHLine(x, snowY, w, TFT_BLACK);
+  }
+  constexpr int bandHeight = 6;
+  if (hour.wet) {
+    if (hasBlackIceRisk(hour)) {
+      for (int px = x; px < x + w; ++px) {
+        tft.drawFastVLine(px, bottom - bandHeight + 1, bandHeight,
+                          px % 12 < 6 ? TFT_BLACK : TFT_WHITE);
+      }
+    } else {
+      tft.fillRect(x, bottom - bandHeight + 1, w, bandHeight, mono ? TFT_BLACK : v2Blue());
+    }
+  }
+}
+
 void drawColumn(int i) {
   const auto& hour = snapshot.hours[forecastOffset + i];
   const int x = column(i);
   const int w = column(i + 1) - x;
+  if (diagramVersion >= 2) {
+    drawV2Column(x, w, hour);
+    return;
+  }
   const int sunY = graphY(hour.sun * 100);
   const int cloudY = graphY(hour.cloud);
   const int rainY = graphY(hour.rain * 10);
@@ -251,6 +304,94 @@ void drawColumn(int i) {
       color = roadColor;
     }
     tft.drawFastHLine(x, y, w, color);
+  }
+}
+
+float solarElevation(time_t instant) {
+  tm utc = {};
+  gmtime_r(&instant, &utc);
+  const float pi = 3.14159265358979323846f;
+  const float hour = utc.tm_hour + utc.tm_min / 60.f + utc.tm_sec / 3600.f;
+  const float gamma = 2.f * pi / 365.f * (utc.tm_yday + (hour - 12.f) / 24.f);
+  const float declination = 0.006918f - 0.399912f * cosf(gamma) + 0.070257f * sinf(gamma)
+      - 0.006758f * cosf(2 * gamma) + 0.000907f * sinf(2 * gamma)
+      - 0.002697f * cosf(3 * gamma) + 0.00148f * sinf(3 * gamma);
+  const float equation = 229.18f * (0.000075f + 0.001868f * cosf(gamma)
+      - 0.032077f * sinf(gamma) - 0.014615f * cosf(2 * gamma)
+      - 0.040849f * sinf(2 * gamma));
+  const float angle = (hour * 60.f + equation + 4.f * longitude - 720.f) * pi / 720.f;
+  const float lat = latitude * pi / 180.f;
+  const float sine = sinf(lat) * sinf(declination) + cosf(lat) * cosf(declination) * cosf(angle);
+  return asinf(constrain(sine, -1.f, 1.f)) * 180.f / pi;
+}
+
+void drawSunEventMarkers(int visibleHours) {
+  const WeatherHour* hours = snapshot.hours + forecastOffset;
+  for (int i = 0; i < visibleHours; ++i) {
+    const int hourStart = minuteOfDay(hours[i].time);
+    const int events[] = {hours[i].sunriseMinute, hours[i].sunsetMinute};
+    for (int event : events) {
+      if (event < hourStart || event >= hourStart + 60) continue;
+      const int x = column(i) + (event - hourStart) * (column(i + 1) - column(i)) / 60;
+      tft.drawFastVLine(x, top, bottom - top + 1, v2WhiteBackground ? TFT_BLACK : TFT_WHITE);
+    }
+  }
+}
+
+void drawSunParabolas(int visibleHours) {
+  const uint16_t sunColor = v2WhiteBackground ? TFT_BLACK : TFT_WHITE;
+  constexpr int samplesPerHour = 12;
+  const WeatherHour* hours = snapshot.hours + forecastOffset;
+
+  for (int hourIndex = 0; hourIndex < visibleHours; ++hourIndex) {
+    const WeatherHour& hour = hours[hourIndex];
+    const int rise = hour.sunriseMinute;
+    const int set = hour.sunsetMinute;
+    if (rise < 0 || set <= rise) continue;
+    const int hourStart = minuteOfDay(hour.time);
+    const int visibleStart = max(hourStart, rise);
+    const int visibleEnd = min(hourStart + 60, set);
+    if (visibleStart >= visibleEnd) continue;
+
+    tm local = {};
+    if (sscanf(hour.time, "%d-%d-%dT%d:%d", &local.tm_year, &local.tm_mon,
+               &local.tm_mday, &local.tm_hour, &local.tm_min) != 5) continue;
+    local.tm_year -= 1900;
+    local.tm_mon -= 1;
+    local.tm_isdst = -1;
+    const time_t hourEpoch = mktime(&local);
+    float scaleHeight = 0.f;
+    for (int solarMinute = rise; solarMinute <= set; solarMinute += 5) {
+      scaleHeight = max(scaleHeight, solarElevation(hourEpoch + (solarMinute - hourStart) * 60) + 0.833f);
+    }
+    if (scaleHeight <= 0.f) continue;
+    const int left = column(hourIndex);
+    const int span = column(hourIndex + 1) - left;
+    int previousX = -1;
+    int previousY = 0;
+    for (int sample = 0; sample <= samplesPerHour; ++sample) {
+      const int minute = visibleStart + (visibleEnd - visibleStart) * sample / samplesPerHour;
+      const int x = min(width - 1, left + (minute - hourStart) * span / 60);
+      // The API sunrise/sunset includes refraction and solar-disc size.
+      // Align those boundaries with the axis on the normalized daily scale.
+      const float elevation = (minute == rise || minute == set)
+          ? 0.f
+          : solarElevation(hourEpoch + (minute - hourStart) * 60) + 0.833f;
+      const int y = graphY(constrain(elevation * (100.f / scaleHeight), 0.f, 100.f));
+      if (previousX >= 0) {
+        tft.drawLine(previousX, previousY, x, y, sunColor);
+  if (diagramVersion >= 2) {
+        tft.drawLine(previousX, min(previousY + 1, bottom), x, min(y + 1, bottom), sunColor);
+  }
+      } else {
+        tft.drawPixel(x, y, sunColor);
+  if (diagramVersion >= 2) {
+        tft.drawPixel(x, min(y + 1, bottom), sunColor);
+  }
+      }
+      previousX = x;
+      previousY = y;
+    }
   }
 }
 
@@ -506,13 +647,81 @@ void updateRangeLabel() {
   }
 }
 
+void drawV2Curves(const WeatherHour* forecast, int count, float center) {
+  for (int layer = 0; layer < 2; ++layer) {
+    const int stroke = layer == 0 ? 4 : 2;
+    const uint16_t color = diagramVersion == 3 ? (v2WhiteBackground ? TFT_BLACK : TFT_WHITE) : (layer == 0 ? v2Yellow() : v2Green());
+    int previousY = -1;
+    for (int i = 0; i < count; ++i) {
+      const auto& hour = forecast[i];
+      const float value = layer == 0
+          ? (isfinite(hour.temperature) ? comfortLevel(hour, hour.precipitation * 10) : NAN)
+          : hour.wind * 2.5f;
+      if (!isfinite(value)) {
+        previousY = -1;
+        continue;
+      }
+      const int x = column(i);
+      const int y = constrain(graphY(value) - stroke / 2, top, bottom - stroke + 1);
+      tft.fillRect(x, y, column(i + 1) - x, stroke, color);
+      if (previousY >= 0) {
+        const int left = max(0, x - stroke / 2);
+        tft.fillRect(left, min(y, previousY), min(stroke, width - left),
+                     abs(y - previousY) + stroke, color);
+      }
+      previousY = y;
+    }
+  }
+
+  const uint16_t temperatureColor = diagramVersion == 3 ? (v2WhiteBackground ? TFT_BLACK : TFT_WHITE) : v2Red();
+  // The dashboard draws a quadratic through each sample toward the next midpoint.
+  float startX = 0, startY = 0, controlX = 0, controlY = 0;
+  int points = 0;
+  const auto flush = [&]() {
+    if (points > 1) tft.drawLine(lroundf(startX), lroundf(startY), lroundf(controlX), lroundf(controlY), temperatureColor);
+    points = 0;
+  };
+  for (int i = 0; i < count; ++i) {
+    const float temperature = forecast[i].temperature;
+    if (!isfinite(temperature)) {
+      flush();
+      continue;
+    }
+    const float x = (column(i) + column(i + 1)) * 0.5f;
+    const float y = graphY(50 + 2 * (temperature - center));
+    if (points == 0) {
+      startX = x;
+      startY = y;
+      tft.drawPixel(lroundf(x), lroundf(y), temperatureColor);
+    } else if (points > 1) {
+      const float endX = (controlX + x) * 0.5f;
+      const float endY = (controlY + y) * 0.5f;
+      int previousX = lroundf(startX), previousY = lroundf(startY);
+      for (int j = 1; j <= 4; ++j) {
+        const float u = j / 4.f, v = 1.f - u;
+        const int px = lroundf(v * v * startX + 2 * v * u * controlX + u * u * endX);
+        const int py = lroundf(v * v * startY + 2 * v * u * controlY + u * u * endY);
+        tft.drawLine(previousX, previousY, px, py, temperatureColor);
+        previousX = px;
+        previousY = py;
+      }
+      startX = endX;
+      startY = endY;
+    }
+    controlX = x;
+    controlY = y;
+    ++points;
+  }
+  flush();
+}
+
 void drawForecast() {
   const int visibleHours = shownHours();
   if (visibleHours <= 0) return;
   const WeatherHour* forecast = snapshot.hours + forecastOffset;
   const float currentTemperature = forecastOffset ? forecast[0].temperature : snapshot.currentTemperature;
-  const uint16_t pink = tft.color565(255, 160, 158);
-  const uint16_t blue = tft.color565(171, 216, 230);
+  const uint16_t pink = diagramVersion == 3 ? TFT_WHITE : tft.color565(255, 160, 158);
+  const uint16_t blue = diagramVersion == 3 ? TFT_WHITE : tft.color565(171, 216, 230);
   float low = forecast[0].temperature, high = low;
   for (int i = 0; i < visibleHours; ++i) {
     const auto& hour = forecast[i];
@@ -539,31 +748,50 @@ void drawForecast() {
   tft.startWrite();
   for (int i = 0; i < visibleHours; ++i) drawColumn(i);
   for (int i = 0; i < visibleHours; ++i) {
-    if (i && !strncmp(forecast[i].time + 11, "00", 2)) {
-      tft.drawFastVLine(column(i), top, bottom - top + 1, TFT_DARKGREY);
+    const char* hourLabel = forecast[i].time + 11;
+    if ((i || diagramVersion >= 2) && (!strncmp(hourLabel, "00", 2) ||
+              (diagramVersion >= 2 && !strncmp(hourLabel, "12", 2)))) {
+      tft.drawFastVLine(column(i), top, bottom - top + 1,
+                        diagramVersion == 1 ? TFT_DARKGREY : (v2WhiteBackground ? TFT_BLACK : TFT_WHITE));
     }
   }
-  // All strokes stay in their own hour column. Comfort, wind and temperature
-  // are painted over the background layers in the order used by CyclingWeather.
-  int previousComfort = 0, previousWind = 0, previousTemp = 0;
-  for (int i = 0; i < visibleHours; ++i) {
-    const auto& hour = forecast[i];
-    const int comfort = graphY(comfortLevel(hour, hour.precipitation * 10));
-    const int wind = graphY(hour.wind * 2.5f);
-    const int temp = graphY(50 + 2 * (hour.temperature - center));
-    drawStep(i, comfort, previousComfort, TFT_YELLOW, 2);
-    drawStep(i, wind, previousWind, blue);
-    drawStep(i, temp, previousTemp, pink);
-    previousComfort = comfort;
-    previousWind = wind;
-    previousTemp = temp;
+  if (diagramVersion >= 2) {
+  drawSunEventMarkers(visibleHours);
+  drawSunParabolas(visibleHours);
+  }
+  if (diagramVersion >= 2) {
+    drawV2Curves(forecast, visibleHours, center);
+    tft.drawRect(0, top, width, bottom - top + 1, v2WhiteBackground ? TFT_BLACK : TFT_WHITE);
+  } else {
+    // All strokes stay in their own hour column. Comfort, wind and temperature
+    // are painted over the background layers in the order used by CyclingWeather.
+    int previousComfort = 0, previousWind = 0, previousTemp = 0;
+    for (int i = 0; i < visibleHours; ++i) {
+      const auto& hour = forecast[i];
+      const int comfort = graphY(comfortLevel(hour, hour.precipitation * 10));
+      const int wind = graphY(hour.wind * 2.5f);
+      const int temp = graphY(50 + 2 * (hour.temperature - center));
+      drawStep(i, comfort, previousComfort, TFT_YELLOW, 2);
+      drawStep(i, wind, previousWind, blue);
+      drawStep(i, temp, previousTemp, pink);
+      previousComfort = comfort;
+      previousWind = wind;
+      previousTemp = temp;
+    }
   }
   tft.endWrite();
-  const int lastTempY = graphY(50 + 2 * (forecast[visibleHours - 1].temperature - center));
+  if (diagramVersion == 1) {
+    const int lastTempY = graphY(50 + 2 * (forecast[visibleHours - 1].temperature - center));
   Serial.printf("TFT temperature trace readback: %04x (expected %04x)\n",
                 tft.readPixel(width - 1, lastTempY), pink);
+  }
 
+  if (diagramVersion >= 2 && v2WhiteBackground) {
+  tft.fillRect(0, bottom + 1, width, footerY - bottom - 5, TFT_WHITE);
+  tft.setTextColor(TFT_BLACK, TFT_WHITE);
+  } else {
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  }
   constexpr int axisFont = 1;
   int nextLabelX = 0;
   for (int i = 0; i < visibleHours; ++i) {
@@ -590,7 +818,9 @@ void drawForecast() {
   if (rangeVisible) {
     footerMinute = -1;
     const char* terms[] = {"Wind", "Comfort", "Rain", "Snow"};
-    const uint16_t colors[] = {blue, TFT_YELLOW, TFT_CYAN, TFT_WHITE};
+    const uint16_t colors[] = {diagramVersion == 2 ? v2Green() : blue,
+                               diagramVersion == 2 ? v2Yellow() : TFT_YELLOW,
+                               diagramVersion == 2 ? v2Blue() : TFT_CYAN, TFT_WHITE};
     const int available = footerRight - footerDetailLeft;
     constexpr int font = 1;
     constexpr int y = footerY + 4;
@@ -608,6 +838,40 @@ void drawForecast() {
                 visibleHours, forecast[0].time, forecast[visibleHours - 1].time);
 }
 
+void drawSelection() {
+  selectionVisible = true;
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString("Choose diagram", 16, 10, 2);
+  const char* labels[] = {"Weacodi V1 original", "Weacodi V2 color", "Weacodi V2 monochrome"};
+  tft.setTextDatum(MC_DATUM);
+  for (int i = 0; i < 3; ++i) {
+    const int y = 38 + i * 65;
+    tft.drawRoundRect(12, y, 296, 52, 5, TFT_WHITE);
+    tft.drawString(labels[i], 160, y + 26, 2);
+  }
+  tft.setTextDatum(TL_DATUM);
+  Serial.println("Choose diagram: V1, V2 color, V2 monochrome");
+}
+
+void drawBackgroundSelection() {
+  backgroundSelectionVisible = true;
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString("Choose background", 16, 10, 2);
+  const char* labels[] = {"Black background", "White background"};
+  tft.setTextDatum(MC_DATUM);
+  for (int i = 0; i < 2; ++i) {
+    const int y = 55 + i * 75;
+    tft.drawRoundRect(12, y, 296, 55, 5, TFT_WHITE);
+    tft.drawString(labels[i], 160, y + 27, 2);
+  }
+  tft.setTextDatum(TL_DATUM);
+  Serial.println("Choose background: black or white");
+}
+
 void handleTouch() {
   static bool lastTouch = false;
   static bool pressed = false;
@@ -620,7 +884,44 @@ void handleTouch() {
   }
   if (touching == pressed || now - changedAt < 40) return;
   pressed = touching;
-  if (pressed) {
+  if (pressed && selectionVisible) {
+    const TS_Point point = touch.getPoint();
+    // XPT2046 rotation 1 uses the long axis for screen X.
+    const int y = map(point.y, 200, 3900, 0, 240);
+    for (int i = 0; i < 3; ++i) {
+      if (y >= 38 + i * 65 && y < 90 + i * 65) {
+        diagramVersion = i + 1;
+        selectionVisible = false;
+        Serial.printf("Selected diagram V%d\n", diagramVersion);
+        if (diagramVersion >= 2) {
+          drawBackgroundSelection();
+        } else {
+          diagramSelected = true;
+          showSelectedRange();
+          drawForecast();
+        }
+        break;
+      }
+    }
+    return;
+  }
+  if (pressed && backgroundSelectionVisible) {
+    const TS_Point point = touch.getPoint();
+    const int y = map(point.y, 200, 3900, 0, 240);
+    for (int i = 0; i < 2; ++i) {
+      if (y >= 55 + i * 75 && y < 110 + i * 75) {
+        v2WhiteBackground = i == 1;
+        backgroundSelectionVisible = false;
+        diagramSelected = true;
+        Serial.printf("Selected %s background\n", v2WhiteBackground ? "white" : "black");
+        showSelectedRange();
+        drawForecast();
+        break;
+      }
+    }
+    return;
+  }
+  if (pressed && diagramSelected) {
     selectedDays = selectedDays % maxDays + 1;
     if (hasForecast) {
       showSelectedRange();
@@ -667,6 +968,7 @@ void setup() {
   tft.setRotation(1);
   touchSpi.begin(25, 39, 32, 33);
   touch.begin(touchSpi);
+  touch.setRotation(1);
   if (!WIFI_SSID[0]) {
     showStatus("Wi-Fi not configured", true, "Set the network in wifi.local.h");
     return;
@@ -717,8 +1019,8 @@ void applyForecastResult() {
     forecastOffset = 0;
     hasForecast = true;
     forecastError = nullptr;
-    if (firstForecast) showSelectedRange();
-    drawForecast();
+    if (firstForecast && !diagramSelected) drawSelection();
+    else if (diagramSelected) drawForecast();
     nextRefresh = millis() + 15 * 60 * 1000;
   } else {
     tm local = {};
@@ -732,8 +1034,8 @@ void applyForecastResult() {
 
 void loop() {
   handleTouch();
-  updateRangeLabel();
-  if (hasForecast && millis() / clockHalfPeriodMs != clockPhase) {
+  if (diagramSelected) updateRangeLabel();
+  if (diagramSelected && hasForecast && millis() / clockHalfPeriodMs != clockPhase) {
     drawFooterClock(time(nullptr));
   }
   if (Serial.available() && Serial.read() == 's') dumpScreen();

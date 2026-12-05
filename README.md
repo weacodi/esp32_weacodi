@@ -21,9 +21,9 @@ The firmware provides:
 
 ![Weacodi running on an ESP32 touch display](docs/esp32-weacodi.png)
 
-The display shows an hourly forecast chart for Munich for the next 48 hours, starting at the current local hour. Tap anywhere on the screen to cycle through 2 → 3 → 1 → 2 days. The chart switches immediately using the forecast already in memory. After a restart, the range defaults to two days. The firmware refreshes the forecast every 15 minutes.
+Choose a diagram after the forecast loads. The display then shows an hourly forecast chart for Munich for the next 48 hours, starting at the current local hour. Tap anywhere on the chart to cycle through 2 → 3 → 1 → 2 days. The chart switches immediately using the forecast already in memory. After a restart, the range defaults to two days. The firmware refreshes the forecast every 15 minutes.
 
-At startup the ESP32 displays `Connecting to WiFi...`. Once connected, it changes the message to `Connecting to WiFi - connected` and keeps it visible for at least two seconds. The firmware requests the forecast as soon as the clock is synchronized, even if the message is still visible. The connection screen shows the project website, the chart authors, the CC BY-SA 4.0 license, the DOI, and contact information. The request covers two preceding calendar days for wet-road and ice calculations and seven forecast calendar days. This provides up to 72 hours from the current hour.
+At startup the ESP32 displays `Connecting to WiFi...`. Once connected, it changes the message to `Connecting to WiFi - connected` and keeps it visible for at least three seconds. The firmware requests the forecast as soon as the clock is synchronized, even if the message is still visible. The connection screen shows the project website, the chart authors, the CC BY-SA 4.0 license, the DOI, and contact information. The request covers two preceding calendar days for wet-road and ice calculations and seven forecast calendar days. This provides up to 72 hours from the current hour.
 
 If the network or API fails, the chart uses the last forecast stored in RAM and displays the reason for the failure. The `Cached` label appears when the logo is visible on the right. Elapsed hours are removed from the chart. After a restart, the chart appears when the board next receives a forecast.
 
@@ -57,6 +57,25 @@ Specify a different city if needed. Store Wi-Fi settings in the local `wifi.loca
 
 3. To change the city, edit `cityName`, the latitude, longitude, and time zone in `forecastUrl`, and the POSIX `timezone` string used by the ESP32 clock. This release sets the city in the source code. It has no city selection menu or automatic location detection. After building and flashing, the selected city persists across restarts. [Location configuration](AGENTS.md#wi-fi-and-location)
 4. Build the sketch, identify the board's USB port, and flash the firmware. Open the serial monitor at 115200 baud. After Wi-Fi connects and the clock synchronizes, a normal startup logs `Forecast HTTP 200` and `Rendered 48 hours:`. [Flashing and verification commands](AGENTS.md#flash-and-verify-on-the-device)
+
+## Diagram versions
+
+After Wi-Fi connects and the forecast loads, choose V1 original, V2 color or
+V2 monochrome on the touch screen. For either V2 mode, choose a black or white
+chart background in the next menu. The connection screen stays visible for at
+least three seconds. After choosing a diagram, a tap cycles through the
+forecast ranges.
+
+V2 follows the [monochrome and six-color preprint](https://doi.org/10.5281/zenodo.24876446).
+The monochrome chart uses contrasting curves and a sparse dotted cloud pattern.
+V2 color uses the six-color palette:
+blue rain and wet roads, green wind, red temperature, yellow comfort, and
+black and white for the remaining layers. Both versions use white snow with a
+black upper edge, alternating black and white icing blocks, normalized daily
+solar curves, stepped comfort and wind, and a smoothed temperature curve. The
+ILI9341 is a color TFT; these modes do not add a driver for monochrome or
+six-color E-Paper hardware. Latitude and longitude in the sketch must match
+the forecast coordinates.
 
 ## Licenses and attribution
 

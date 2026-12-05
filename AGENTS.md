@@ -45,8 +45,9 @@ tracked files, command output and replies. The reference ESP32 needs a
 ```
 
 The first release uses a fixed location, Munich by default. The tap gesture
-switches the number of forecast days. There is no settings menu, automatic
-location detection or city search in this release. To change the city, update
+switches the number of forecast days. There is no location settings menu, automatic
+location detection or city search in this release. After the forecast loads,
+the touch menu selects V1 or V2; V2 also offers a background choice. To change the city, update
 all location values together in `esp32_weacodi.ino`, then rebuild and flash.
 
 - Set `cityName` to the name to display. Use a Latin spelling supported by
@@ -118,7 +119,7 @@ warrants checking the TFT driver, pinout and library copy selected at build
 time.
 
 Check that the serial log shows `Connecting to WiFi - connected`,
-`Forecast HTTP 200` and `Rendered 48 hours:` for a typical startup. Confirm
+`Forecast HTTP 200` and `Rendered 48 hours:` for a typical startup. Choose a diagram and, for V2, a background. Confirm
 the city and local time on the screen. With live data on the tested board,
 taps cycle 2 → 3 → 1 → 2 days. If a test can only read serial logs, report
 that separately from observing the display or touching the panel.

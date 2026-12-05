@@ -77,6 +77,18 @@ ILI9341 is a color TFT; these modes do not add a driver for monochrome or
 six-color E-Paper hardware. Latitude and longitude in the sketch must match
 the forecast coordinates.
 
+## Screen captures
+
+The images below are pixel captures from the ESP32 display.
+
+![V2 color diagram on a white chart background](docs/v2-color-white.png)
+
+*V2 color with a white chart background.*
+
+![V2 monochrome diagram on a white chart background](docs/v2-monochrome-white.png)
+
+*V2 monochrome with a white chart background.*
+
 ## Licenses and attribution
 
 | Component | License |
